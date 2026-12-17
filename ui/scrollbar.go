@@ -502,7 +502,9 @@ type scrollGeometry struct {
 // is box, go: those of the axes it scrolls that overflow and show, which
 // leave each other the corner where both overflow. Right to left, the vertical
 // bar is on the left, as in browsers, Flutter and GTK, and the corner at
-// the bottom left.
+// the bottom left. A container taller than the clip around it keeps its
+// horizontal bar at the bottom of what shows, as a sticky footer, while the
+// bar keeps mapping the whole of its own box.
 func (e *engine) barGeometry(id nodeID, box Rect) scrollGeometry {
 	var g scrollGeometry
 	xe := e.ext[id]
@@ -520,6 +522,10 @@ func (e *engine) barGeometry(id nodeID, box Rect) scrollGeometry {
 		hide, in = conf.hide, conf.inset
 	}
 	if hide&barHideAll != 0 {
+		return g
+	}
+	vis := box.Intersect(e.clipOf(id))
+	if vis.Empty() {
 		return g
 	}
 	rtl := e.rtlAt(id)
@@ -570,9 +576,11 @@ func (e *engine) barGeometry(id nodeID, box Rect) scrollGeometry {
 		if rtl {
 			x += corner
 		}
-		g.hTrack = Rect{x, box.Y + box.H - bottom - width, track, width}
+		bottomEdge := min(box.Y+box.H, vis.Y+vis.H)
+		y := max(bottomEdge-bottom-width, vis.Y)
+		g.hTrack = Rect{x, y, track, width}
 		at, length := scrollThumb(x, track, g.viewW, g.contentW, g.offX, g.style.MinLength, g.style.MaxLengthRatio, g.style.inset())
-		g.h = Rect{at, box.Y + box.H - bottom - width + (width-thumb)/2, length, thumb}
+		g.h = Rect{at, y + (width-thumb)/2, length, thumb}
 	}
 	return g
 }
