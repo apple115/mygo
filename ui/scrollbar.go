@@ -548,6 +548,9 @@ func (el Element) ScrollMarks(marks []ScrollMark) Element {
 		e := el.c.e
 		b := e.barsOf(id)
 		b.marks = marks
+		if e.markOver == id && (e.markOverIndex < 0 || e.markOverIndex >= len(marks)) {
+			e.clearMarkOver()
+		}
 		e.mark(id, dirtyPaint)
 	}
 	return el
