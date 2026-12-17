@@ -153,9 +153,12 @@ type engine struct {
 	mergeDue    func()
 	// barDrag is the scroll bar's thumb the pointer drags, barOver the
 	// scroll container whose bar it is over and which (scrollbar.go).
-	barDrag     barDrag
-	barOver     nodeID
-	barOverAxis uint8
+	barDrag       barDrag
+	barOver       nodeID
+	barOverAxis   uint8
+	markOver      nodeID
+	markOverAxis  uint8
+	markOverIndex int
 	// barFlashes are overlay scroll bars held visible briefly after
 	// scrolling; barFlashStop cancels their shared hold timer, and
 	// barFading tells whether any is actively fading out.

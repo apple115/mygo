@@ -78,12 +78,54 @@ type ScrollbarStyle struct {
 	// overrides a theme's cap to uncapped. MinLength still holds as a floor,
 	// clamped to the track.
 	MaxLengthRatio float32
-	// Track fills the bar behind the thumb; an unset color paints none.
+	// HoverWidth is the width of the thumb while the pointer is near the
+	// bar or drags it, in DIPs. 0 is min(TrackWidth, ThumbWidth+4). A
+	// container's track shows while the pointer is near its bar, and its
+	// thumb keeps this width while dragged, darkening instead.
+	HoverWidth float32
+	// HoverZone is how far into the view, from a bar's inner edge, the
+	// pointer counts as near it, in DIPs. 0 is 16.
+	HoverZone float32
+	// Track fills the bar behind the thumb while the pointer is near it, or
+	// while it is kept; an unset color paints none.
 	Track style.Color
-	// Thumb colors the thumb at rest, Hover while the pointer is over the
-	// bar, and Active while it is dragged. An unset Thumb takes the
-	// theme's Scrollbar; unset Hover and Active take Thumb.
+	// Thumb colors the thumb at rest, Hover while the pointer is near or
+	// over the bar (or while kept), and Active while it is dragged. An
+	// unset Thumb takes the theme's Scrollbar; unset Hover and Active take
+	// Thumb.
 	Thumb, Hover, Active style.Color
+}
+
+// ScrollMark is one mark on a scroll container's bar: where choosing it
+// scrolls to, and how it paints. Marks are drawn on the bar and hit-tested
+// within it; a press on the thumb still drags, and a press on a mark
+// outside the thumb calls the container's OnScrollMarkClick callback.
+//
+//	ui.List(rows, key, row).Scroll...
+//	el.ScrollMarks([]ui.ScrollMark{{At: 120, Color: c}})
+type ScrollMark struct {
+	// At is the offset into the content, in DIPs along the bar's axis, from
+	// the start (0) to the end (Content-View): the position choosing the
+	// mark scrolls to. A mark whose content moves, as a row of a virtual
+	// list, returns it from Pos instead.
+	At float32
+	// Pos returns the mark's offset when it changes with layout, such as a
+	// virtual list row's top; when set it wins over At. It runs while
+	// painting and hit testing, so keep it cheap and read settled layout.
+	Pos func() float32
+	// Horizontal places the mark on the horizontal bar instead of the
+	// vertical one.
+	Horizontal bool
+	// Color paints the mark, and Hover paints it while hovered; unset
+	// Color is the theme's Border, unset Hover the theme's Accent.
+	Color, Hover style.Color
+}
+
+func (m ScrollMark) offset() float32 {
+	if m.Pos != nil {
+		return m.Pos()
+	}
+	return m.At
 }
 
 // Resolve returns s with its zero fields filled from t, as Painter.Scrollbar
@@ -117,6 +159,12 @@ func (s ScrollbarStyle) Resolve(t *Theme) ScrollbarStyle {
 	}
 	if s.MaxLengthRatio > 0 {
 		base.MaxLengthRatio = s.MaxLengthRatio
+	}
+	if s.HoverWidth > 0 {
+		base.HoverWidth = s.HoverWidth
+	}
+	if s.HoverZone > 0 {
+		base.HoverZone = s.HoverZone
 	}
 	for _, c := range [...]struct{ from, to *style.Color }{{&s.Track, &base.Track}, {&s.Thumb, &base.Thumb}, {&s.Hover, &base.Hover}, {&s.Active, &base.Active}} {
 		if c.from.IsSet() {
@@ -153,6 +201,15 @@ func (s ScrollbarStyle) Resolve(t *Theme) ScrollbarStyle {
 	} else if maxLengthRatio < 0 {
 		maxLengthRatio = 0
 	}
+	hoverWidth := base.HoverWidth
+	if hoverWidth <= 0 {
+		hoverWidth = thumbWidth + 4
+	}
+	hoverWidth = min(max(hoverWidth, thumbWidth), width)
+	hoverZone := base.HoverZone
+	if hoverZone <= 0 {
+		hoverZone = 16
+	}
 	thumb := base.Thumb
 	if !thumb.IsSet() {
 		thumb = t.Scrollbar
@@ -171,7 +228,8 @@ func (s ScrollbarStyle) Resolve(t *Theme) ScrollbarStyle {
 	}
 	return ScrollbarStyle{
 		TrackWidth: width, ThumbWidth: thumbWidth, Radius: radius, Square: base.Square, Flush: base.Flush,
-		MinLength: minLength, MaxLengthRatio: maxLengthRatio, Track: track, Thumb: thumb, Hover: hover, Active: active,
+		MinLength: minLength, MaxLengthRatio: maxLengthRatio, HoverWidth: hoverWidth, HoverZone: hoverZone,
+		Track: track, Thumb: thumb, Hover: hover, Active: active,
 	}
 }
 
@@ -237,13 +295,19 @@ func (s Scrollbar) trackRect(st ScrollbarStyle) Rect {
 // thumbRect returns the thumb's box, ThumbWidth across, in the middle of
 // the bar.
 func (s Scrollbar) thumbRect(st ScrollbarStyle) Rect {
+	return s.thumbRectWidth(st, st.ThumbWidth)
+}
+
+// thumbRectWidth returns the thumb's box w DIPs across, in the middle of
+// the bar.
+func (s Scrollbar) thumbRectWidth(st ScrollbarStyle, w float32) Rect {
 	pos, track := s.along()
 	at, length := scrollThumb(pos, track, s.View, max(s.Content, s.View), s.Offset, st.MinLength, st.MaxLengthRatio, st.inset())
-	across := (st.TrackWidth - st.ThumbWidth) / 2
+	across := (st.TrackWidth - w) / 2
 	if s.Horizontal {
-		return Rect{at, s.Box.Y + s.Box.H - st.TrackWidth + across, length, st.ThumbWidth}
+		return Rect{at, s.Box.Y + s.Box.H - st.TrackWidth + across, length, w}
 	}
-	return Rect{s.Box.X + s.Box.W - st.TrackWidth + across, at, st.ThumbWidth, length}
+	return Rect{s.Box.X + s.Box.W - st.TrackWidth + across, at, w, length}
 }
 
 // Scrollbar paints the track and thumb of a scroll bar, as a scroll
@@ -279,30 +343,24 @@ func (p *Painter) ScrollbarThumb(s Scrollbar, state ScrollbarState) {
 		c = p.e.theme.Resolve(state.Color).Alpha(float32(st.Thumb.A) / 255)
 		st.Hover, st.Active = c, c
 	}
+	w := st.ThumbWidth
 	switch {
 	case state.Dragging:
-		c = st.Active
+		c, w = st.Active, st.HoverWidth
 	case state.Hovered:
-		c = st.Hover
+		c, w = st.Hover, st.HoverWidth
 	}
-	// A thumb with no room to grow changes color only while dragged, as
-	// VS Code's.
-	p.scrollThumbFill(s.thumbRect(st), s.Horizontal, state.Dragging && st.ThumbWidth+2 <= st.TrackWidth, c, st.Radius)
+	radius := st.Radius
+	if radius > 0 {
+		radius += (w - st.ThumbWidth) / 2
+	}
+	p.scrollThumbFill(s.thumbRectWidth(st, w), c, radius)
 }
 
-// scrollThumbFill paints a thumb at bar, widened toward the view while
-// dragged, where it has room.
-func (p *Painter) scrollThumbFill(bar Rect, horizontal, grow bool, c style.Color, radius float32) {
-	if grow {
-		if horizontal {
-			bar.Y, bar.H = bar.Y-2, bar.H+2
-		} else {
-			bar.X, bar.W = bar.X-2, bar.W+2
-		}
-		radius++
-	}
+// scrollThumbFill paints a thumb at bar with radius.
+func (p *Painter) scrollThumbFill(bar Rect, c style.Color, radius float32) {
 	half := bar.W / 2
-	if horizontal {
+	if bar.W > bar.H {
 		half = bar.H / 2
 	}
 	p.Fill(bar, c, min(radius, half))
@@ -338,10 +396,13 @@ func scrollThumb(pos, track, view, content, offset, minLength, maxLengthRatio, i
 // barConf is how a scroll container's bars show (nodeExt.bars): nil for
 // as the theme says, on hover, on both axes.
 type barConf struct {
-	style *ScrollbarStyle
-	inset style.Edges
-	hide  uint8
-	keep  bool
+	style     *ScrollbarStyle
+	inset     style.Edges
+	hide      uint8
+	keep      bool
+	marks     []ScrollMark
+	markHover func(index int, anchor Rect)
+	markClick func(index int)
 }
 
 const (
@@ -478,6 +539,40 @@ func (el Element) KeepScrollbars(keep bool) Element {
 	return el
 }
 
+// ScrollMarks puts marks on this scroll container's bars, at content
+// offsets (ScrollMark): each is painted as a short tick across the bar and
+// takes the pointer near it for hover and click callbacks. Replacing the
+// marks while one is hovered leaves the hover callback to clear it.
+func (el Element) ScrollMarks(marks []ScrollMark) Element {
+	if id := el.node(); id != 0 {
+		e := el.c.e
+		b := e.barsOf(id)
+		b.marks = marks
+		e.mark(id, dirtyPaint)
+	}
+	return el
+}
+
+// OnScrollMarkHover tells fn which mark is hovered, by index into the
+// marks given to ScrollMarks, with the mark's anchor box in window DIPs;
+// index -1 says none is, as the pointer leaves the bar or starts a drag.
+// Set it on the same element as ScrollMarks.
+func (el Element) OnScrollMarkHover(fn func(index int, anchor Rect)) Element {
+	if id := el.node(); id != 0 {
+		el.c.e.barsOf(id).markHover = fn
+	}
+	return el
+}
+
+// OnScrollMarkClick tells fn that the mark at index was pressed outside
+// the thumb; the app scrolls the container where the mark stands.
+func (el Element) OnScrollMarkClick(fn func(index int)) Element {
+	if id := el.node(); id != 0 {
+		el.c.e.barsOf(id).markClick = fn
+	}
+	return el
+}
+
 // barDrag is a thumb of a scroll container's bar the pointer drags.
 type barDrag struct {
 	id         nodeID
@@ -496,6 +591,148 @@ type scrollGeometry struct {
 	style                ScrollbarStyle
 	// The views' and contents' lengths and the offsets along each axis.
 	viewW, viewH, contentW, contentH, offX, offY float32
+}
+
+// markAlong returns where a mark sits along its bar and whether its axis
+// scrolls, from offset 0 at the inner track's start to reach at its end.
+func (g scrollGeometry) markAlong(m ScrollMark) (along float32, ok bool) {
+	horizontal := m.Horizontal
+	if horizontal {
+		if !g.horizontal || g.contentW <= g.viewW+0.5 {
+			return 0, false
+		}
+		inset := g.style.inset()
+		inner := max(g.hTrack.W-2*inset, 0)
+		if inner <= 0 {
+			return 0, false
+		}
+		reach := g.contentW - g.viewW
+		frac := max(0, min(m.offset()/reach, 1))
+		return g.hTrack.X + inset + frac*inner, true
+	}
+	if !g.vertical || g.contentH <= g.viewH+0.5 {
+		return 0, false
+	}
+	inset := g.style.inset()
+	inner := max(g.vTrack.H-2*inset, 0)
+	if inner <= 0 {
+		return 0, false
+	}
+	reach := g.contentH - g.viewH
+	frac := max(0, min(m.offset()/reach, 1))
+	return g.vTrack.Y + inset + frac*inner, true
+}
+
+// markRect returns the tick of mark m, hover when hovered, and whether it
+// shows.
+func (g scrollGeometry) markRect(m ScrollMark, hover bool) (Rect, bool) {
+	along, ok := g.markAlong(m)
+	if !ok {
+		return Rect{}, false
+	}
+	if m.Horizontal {
+		w := float32(2)
+		if hover {
+			w = 3
+		}
+		span := min(max(g.hTrack.H-2, 4), 8)
+		cy := g.hTrack.Y + g.hTrack.H/2
+		return Rect{along - w/2, cy - span/2, w, span}, true
+	}
+	h := float32(2)
+	if hover {
+		h = 3
+	}
+	span := min(max(g.vTrack.W-2, 4), 8)
+	cx := g.vTrack.X + g.vTrack.W/2
+	return Rect{cx - span/2, along - h/2, span, h}, true
+}
+
+// markNear returns the mark of g nearest along within tolerance DIPs of
+// at, preferring one on the requested axis.
+func (g scrollGeometry) markNear(marks []ScrollMark, horizontal bool, at, tolerance float32) (index int, along float32, ok bool) {
+	best := tolerance
+	index = -1
+	for i, m := range marks {
+		if m.Horizontal != horizontal {
+			continue
+		}
+		pos, shown := g.markAlong(m)
+		if !shown {
+			continue
+		}
+		d := pos - at
+		if d < 0 {
+			d = -d
+		}
+		if d <= best {
+			best, index, along, ok = d, i, pos, true
+		}
+	}
+	return index, along, ok
+}
+
+// markAt returns the scroll container in the chain from id with a mark
+// near p on its shown bar, the axis, its index and an anchor box around it.
+func (e *engine) markAt(id nodeID, p Point) (nodeID, uint8, int, Rect) {
+	if e.barDrag.id != 0 {
+		return 0, 0, -1, Rect{}
+	}
+	for a := id; a != 0; a = e.n(a).parent {
+		xe := e.ext[a]
+		if xe == nil || e.n(a).kind == kindGroup {
+			continue
+		}
+		if _, own := xe.widget.(ownBars); own {
+			continue
+		}
+		conf := xe.bars
+		if conf == nil || len(conf.marks) == 0 {
+			continue
+		}
+		if e.touch != nil && e.lastTouch || !e.overflowing(a) || !e.barsShown(a, xe) {
+			continue
+		}
+		box, at := e.absRect(a), e.unpose(a, p)
+		if !box.Contains(at) {
+			continue
+		}
+		g := e.barGeometry(a, box)
+		zone := g.style.HoverZone
+		if g.vertical {
+			r := Rect{g.vTrack.X - zone, g.vTrack.Y, g.vTrack.W + 2*zone, g.vTrack.H}
+			if r.Contains(at) {
+				if idx, along, ok := g.markNear(conf.marks, false, at.Y, 5); ok {
+					return a, 1, idx, Rect{g.vTrack.X, along - 6, g.vTrack.W, 12}
+				}
+			}
+		}
+		if g.horizontal {
+			r := Rect{g.hTrack.X, g.hTrack.Y - zone, g.hTrack.W, g.hTrack.H + 2*zone}
+			if r.Contains(at) {
+				if idx, along, ok := g.markNear(conf.marks, true, at.X, 5); ok {
+					return a, 2, idx, Rect{along - 6, g.hTrack.Y, 12, g.hTrack.H}
+				}
+			}
+		}
+	}
+	return 0, 0, -1, Rect{}
+}
+
+// clearMarkOver forgets the hovered mark, telling its container index -1.
+func (e *engine) clearMarkOver() {
+	if e.markOver == 0 {
+		return
+	}
+	old := e.markOver
+	e.markOver, e.markOverAxis, e.markOverIndex = 0, 0, -1
+	if int(old) < len(e.nodes) && e.n(old).flags&flagRemoved == 0 {
+		e.mark(old, dirtyPaint)
+		if b := e.ext[old].bars; b != nil && b.markHover != nil {
+			fn := b.markHover
+			e.handle(func() { fn(-1, Rect{}) })
+		}
+	}
 }
 
 // barGeometry returns where the bars of the scroll container id, whose box
@@ -643,7 +880,6 @@ func (p *Painter) scrollbars(id nodeID, box Rect, xe *nodeExt, alpha float32) {
 		// A finger shows the thumbs, on no track, for a moment as it moves
 		// the content, and they fade.
 		st.Track = style.Color{}
-		st.TrackWidth = st.ThumbWidth + 4
 		st.Thumb = st.Thumb.Alpha(alpha)
 		st.Hover, st.Active = st.Thumb, st.Thumb
 	case !shown && flash < 1:
@@ -652,44 +888,94 @@ func (p *Painter) scrollbars(id nodeID, box Rect, xe *nodeExt, alpha float32) {
 		st.Hover = st.Hover.Alpha(flash)
 		st.Active = st.Active.Alpha(flash)
 	}
-	if st.Track.A > 0 {
-		if g.vertical {
-			p.Fill(g.vTrack, st.Track, 0)
-		}
-		if g.horizontal {
-			p.Fill(g.hTrack, st.Track, 0)
-		}
-	}
-	// Hover colors the bar the pointer is over, and both while kept, as
-	// they show as on hover.
 	keep := xe.bars != nil && xe.bars.keep
 	d := e.barDrag
 	dragV, dragH := d.id == id && !d.horizontal, d.id == id && d.horizontal
-	vc, hc := st.Thumb, st.Thumb
-	switch {
-	case dragV:
-		vc = st.Active
-	case keep || e.barOver == id && e.barOverAxis == 1:
-		vc = st.Hover
-	}
-	switch {
-	case dragH:
-		hc = st.Active
-	case keep || e.barOver == id && e.barOverAxis == 2:
-		hc = st.Hover
-	}
-	grow := st.ThumbWidth+2 <= st.TrackWidth
-	if g.vertical {
-		v := g.v
-		if dragV && grow && e.rtlAt(id) {
-			// Widened toward the view, at the left.
-			v.X += 2
+	// The pointer near a bar thickens it and shows its track; so does a
+	// kept bar, as it looks as on hover. Its thumb drags at HoverWidth and
+	// darkens to Active instead of growing another step.
+	peekV := keep || e.barOver == id && e.barOverAxis&1 != 0
+	peekH := keep || e.barOver == id && e.barOverAxis&2 != 0
+	showTrackV, showTrackH := peekV || dragV, peekH || dragH
+	if st.Track.A > 0 {
+		if g.vertical && showTrackV {
+			p.Fill(g.vTrack, st.Track, 0)
 		}
-		p.scrollThumbFill(v, false, grow && dragV, vc, st.Radius)
+		if g.horizontal && showTrackH {
+			p.Fill(g.hTrack, st.Track, 0)
+		}
+	}
+	thumbW := func(peek, drag bool) float32 {
+		if drag || peek {
+			return st.HoverWidth
+		}
+		return st.ThumbWidth
+	}
+	thumbC := func(peek, drag bool) style.Color {
+		switch {
+		case drag:
+			return st.Active
+		case peek:
+			return st.Hover
+		default:
+			return st.Thumb
+		}
+	}
+	radiusFor := func(w float32) float32 {
+		if st.Radius <= 0 {
+			return 0
+		}
+		return st.Radius + (w-st.ThumbWidth)/2
+	}
+	if g.vertical {
+		w := thumbW(peekV, dragV)
+		v := Rect{g.vTrack.X + (g.vTrack.W-w)/2, g.v.Y, w, g.v.H}
+		p.scrollThumbFill(v, thumbC(peekV, dragV), radiusFor(w))
 	}
 	if g.horizontal {
-		p.scrollThumbFill(g.h, true, grow && dragH, hc, st.Radius)
+		w := thumbW(peekH, dragH)
+		h := Rect{g.h.X, g.hTrack.Y + (g.hTrack.H-w)/2, g.h.W, w}
+		p.scrollThumbFill(h, thumbC(peekH, dragH), radiusFor(w))
 	}
+	if b := xe.bars; b != nil && len(b.marks) > 0 && !touch {
+		th := e.theme
+		for i, m := range b.marks {
+			hover := e.markOver == id && e.markOverIndex == i && e.markOverAxis == axisOfMark(m)
+			rect, ok := g.markRect(m, hover)
+			if !ok {
+				continue
+			}
+			c := m.Color
+			if !c.IsSet() {
+				c = th.Border
+			}
+			if hover {
+				c = m.Hover
+				if !c.IsSet() {
+					c = th.Accent
+				}
+			}
+			c = th.Resolve(c).Alpha(markAlpha(!shown, flash))
+			p.Fill(rect, c, 1)
+		}
+	}
+}
+
+func axisOfMark(m ScrollMark) uint8 {
+	if m.Horizontal {
+		return 2
+	}
+	return 1
+}
+
+func markAlpha(flashing bool, flash float32) float32 {
+	if flashing && flash < 1 {
+		if flash < 0 {
+			return 0
+		}
+		return flash
+	}
+	return 1
 }
 
 // barAt returns the scroll container in the chain from id whose shown bar
@@ -725,24 +1011,111 @@ func (e *engine) barAt(id nodeID, p Point) (nodeID, uint8, scrollGeometry) {
 	return 0, 0, scrollGeometry{}
 }
 
-// overBars follows the pointer at p over the bars of the scroll
-// containers it is in, which color the bar under it.
+// barNearAxes returns the scroll container in the chain from id whose
+// shown bars p is near, within their HoverZone toward the view, and which
+// axes: bit 0 for the vertical bar, bit 1 for the horizontal. Bars owned
+// by custom widgets (ownBars) and touch input are left to barAt.
+func (e *engine) barNearAxes(id nodeID, p Point) (nodeID, uint8, scrollGeometry) {
+	for a := id; a != 0; a = e.n(a).parent {
+		xe := e.ext[a]
+		if xe == nil || e.n(a).kind == kindGroup {
+			continue
+		}
+		if _, own := xe.widget.(ownBars); own {
+			continue
+		}
+		if e.touch != nil && e.lastTouch || !e.overflowing(a) || !e.barsShown(a, xe) {
+			continue
+		}
+		box, at := e.absRect(a), e.unpose(a, p)
+		if !box.Contains(at) {
+			continue
+		}
+		g := e.barGeometry(a, box)
+		zone := g.style.HoverZone
+		var mask uint8
+		if g.vertical {
+			r := Rect{g.vTrack.X - zone, g.vTrack.Y, g.vTrack.W + 2*zone, g.vTrack.H}
+			if r.Contains(at) {
+				mask |= 1
+			}
+		}
+		if g.horizontal {
+			r := Rect{g.hTrack.X, g.hTrack.Y - zone, g.hTrack.W, g.hTrack.H + 2*zone}
+			if r.Contains(at) {
+				mask |= 2
+			}
+		}
+		if mask != 0 {
+			return a, mask, g
+		}
+	}
+	return 0, 0, scrollGeometry{}
+}
+
+// overBars follows the pointer at p over or near the bars and marks of
+// the scroll containers it is in, thickening and coloring the bar under it
+// and reporting the hovered mark.
 func (e *engine) overBars(p Point) {
 	id, axis := nodeID(0), uint8(0)
 	if e.under != 0 {
 		id, axis, _ = e.barAt(e.under, p)
+		if nid, mask, _ := e.barNearAxes(e.under, p); nid != 0 {
+			if id == 0 {
+				id, axis = nid, mask
+			} else if nid == id {
+				axis |= mask
+			}
+		}
 	}
-	if id == e.barOver && axis == e.barOverAxis {
+	if id != e.barOver || axis != e.barOverAxis {
+		if old := e.barOver; old != 0 && int(old) < len(e.nodes) && e.n(old).flags&flagRemoved == 0 {
+			e.mark(old, dirtyPaint)
+		}
+		e.barOver, e.barOverAxis = id, axis
+		if id != 0 {
+			e.mark(id, dirtyPaint)
+		}
+		e.updateCursor()
+	}
+
+	mID, mAxis, mIndex, mAnchor := nodeID(0), uint8(0), -1, Rect{}
+	if e.under != 0 {
+		mID, mAxis, mIndex, mAnchor = e.markAt(e.under, p)
+	}
+	oldID, oldIndex := e.markOver, e.markOverIndex
+	if oldID == 0 && mID == 0 {
 		return
 	}
-	if old := e.barOver; old != 0 && int(old) < len(e.nodes) && e.n(old).flags&flagRemoved == 0 {
-		e.mark(old, dirtyPaint)
+	if oldID == mID && oldIndex == mIndex && e.markOverAxis == mAxis {
+		return
 	}
-	e.barOver, e.barOverAxis = id, axis
-	if id != 0 {
-		e.mark(id, dirtyPaint)
+	e.markOver, e.markOverAxis, e.markOverIndex = mID, mAxis, mIndex
+	if oldID != 0 && int(oldID) < len(e.nodes) && e.n(oldID).flags&flagRemoved == 0 {
+		e.mark(oldID, dirtyPaint)
 	}
-	e.updateCursor()
+	if mID != 0 {
+		e.mark(mID, dirtyPaint)
+	}
+	if oldID != mID {
+		if oldID != 0 && int(oldID) < len(e.nodes) && e.n(oldID).flags&flagRemoved == 0 {
+			if b := e.ext[oldID].bars; b != nil && b.markHover != nil {
+				fn := b.markHover
+				e.handle(func() { fn(-1, Rect{}) })
+			}
+		}
+		if mID != 0 {
+			if b := e.ext[mID].bars; b != nil && b.markHover != nil {
+				fn, idx, anchor := b.markHover, mIndex, mAnchor
+				e.handle(func() { fn(idx, anchor) })
+			}
+		}
+	} else if mID != 0 {
+		if b := e.ext[mID].bars; b != nil && b.markHover != nil {
+			fn, idx, anchor := b.markHover, mIndex, mAnchor
+			e.handle(func() { fn(idx, anchor) })
+		}
+	}
 }
 
 // barPress starts dragging the thumb of the scroll container under p when
@@ -770,6 +1143,7 @@ func (e *engine) barPress(p Point) bool {
 	}
 	switch {
 	case along >= tStart && along < tStart+tLen:
+		e.clearMarkOver()
 		e.barDrag = barDrag{id: id, horizontal: !vertical, start: along, from: off,
 			travel: max(track-2*g.style.inset()-tLen, 0), reach: content - view}
 		if xe.motion != nil && xe.motion.tracks[propScroll] != nil {
@@ -777,6 +1151,21 @@ func (e *engine) barPress(p Point) bool {
 			xe.motion.tracks[propScroll] = nil
 		}
 	default:
+		if conf := xe.bars; conf != nil && len(conf.marks) > 0 {
+			at := p.Y
+			horizontal := false
+			if !vertical {
+				at, horizontal = p.X, true
+			}
+			if idx, _, ok := g.markNear(conf.marks, horizontal, at, 4); ok {
+				if conf.markClick != nil {
+					fn := conf.markClick
+					e.handle(func() { fn(idx) })
+				}
+				e.mark(id, dirtyPaint)
+				return true
+			}
+		}
 		// A page toward the press.
 		page := view * 0.9
 		if along < tStart {

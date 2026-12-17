@@ -75,6 +75,9 @@ type ScrollbarStyle struct {
 	// inner length, in (0, 1]; 0 leaves it uncapped, and 1 overrides a
 	// theme's cap to uncapped.
 	MaxLengthRatio float32
+	// HoverWidth is the thumb's width while hovered or dragged; HoverZone
+	// how near the bar the pointer thickens it. Both follow ui.ScrollbarStyle.
+	HoverWidth, HoverZone float32
 	// Track fills the bar behind the thumb, none when zero; Thumb colors
 	// the thumb, Hover while the pointer is over the bar and Active while
 	// it is dragged.

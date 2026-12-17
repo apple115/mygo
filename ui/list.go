@@ -793,6 +793,18 @@ func (l *ListElement[T, K]) ContentHeight() float32 {
 	return float32(l.v.content)
 }
 
+// RowOffset returns where row i starts in the list's content and how high
+// it is, in DIPs, as its rows measured or estimates put them: for marks on
+// a scroll bar or overlays that place rows in the content. It reports false
+// when i is out of range or the list has no rows yet.
+func (l *ListElement[T, K]) RowOffset(i int) (top, height float32, ok bool) {
+	if !l.Valid() || i < 0 || i >= l.v.n {
+		return 0, 0, false
+	}
+	top64 := l.v.top(i)
+	return float32(top64), float32(l.v.height(i)), true
+}
+
 // FollowEnd starts the list at its end, and keeps the end in view as rows
 // are added or grow while it shows it, as a chat or a log does: scrolling
 // away from the end stops following it, and scrolling back to it follows

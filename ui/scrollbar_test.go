@@ -176,20 +176,26 @@ func TestScrollbarStylePaints(t *testing.T) {
 		t.Error("the bar shows with the pointer away")
 	}
 	tt.MoveTo(Point{50, 50})
-	// The 20 DIP track is at x 80 to 100, its corner with the horizontal
-	// bar from y 83; the 8 DIP thumb is centered in it, x 86 to 94, from
-	// y 2 to 42.
+	// Away from the edges the bar shows at rest: no track, the 8 DIP thumb
+	// in its rest color, centered at x 86 to 94.
+	if got := at(82, 70); got != (color.RGBA{255, 255, 255, 255}) {
+		t.Errorf("the track at (82, 70) is %v, want no track away from the edge", got)
+	}
+	if got := at(90, 20); got != asRGBA(thumb) {
+		t.Errorf("the rest thumb at (90, 20) is %v, want %v", got, thumb)
+	}
+	// Near the edge the 20 DIP track shows, at x 80 to 100; the thumb takes
+	// its hover color and HoverWidth (12 DIP, x 84 to 96), and the cursor
+	// is the arrow.
+	tt.MoveTo(Point{90, 70})
 	if got := at(82, 70); got != asRGBA(track) {
 		t.Errorf("the track at (82, 70) is %v, want %v", got, track)
 	}
-	if got := at(90, 20); got != asRGBA(thumb) {
-		t.Errorf("the thumb at (90, 20) is %v, want %v", got, thumb)
-	}
-	// Over the track, the thumb takes its hover color, and the cursor is
-	// the arrow.
-	tt.MoveTo(Point{90, 70})
 	if got := at(90, 20); got != asRGBA(hover) {
 		t.Errorf("the hovered thumb is %v, want %v", got, hover)
+	}
+	if got := at(84, 20); got != asRGBA(hover) {
+		t.Errorf("the hovered thumb is %v wide, want it at x=84 to be %v", got, hover)
 	}
 	if c := tt.Cursor(); c != style.CursorDefault {
 		t.Errorf("over the bar the cursor is %v", c)

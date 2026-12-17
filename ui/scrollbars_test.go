@@ -67,7 +67,11 @@ func TestScrollbarAxes(t *testing.T) {
 			}
 			tt.MoveTo(Point{120, 120})
 			if !tc.keep {
-				tt.MoveTo(Point{50, 50})
+				if tc.rtl {
+					tt.MoveTo(Point{20, 80})
+				} else {
+					tt.MoveTo(Point{80, 80})
+				}
 			}
 			img := tt.Image()
 			type sample struct {

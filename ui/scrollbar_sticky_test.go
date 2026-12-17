@@ -21,7 +21,7 @@ func TestHorizontalScrollbarPinsToVisibleBottom(t *testing.T) {
 		})
 	}, 240, 160)
 	id := inner.node()
-	tt.MoveTo(Point{100, 50})
+	tt.MoveTo(Point{100, 110})
 	g := tt.e.barGeometry(id, tt.e.absRect(id))
 	if !g.horizontal || g.hTrack.W != 200 {
 		t.Fatalf("horizontal track = %+v, want the full 200 DIP box", g.hTrack)
@@ -52,7 +52,6 @@ func TestHorizontalScrollbarPinsToVisibleBottom(t *testing.T) {
 	tt.Release(Point{g.h.X + g.h.W/2 + (g.hTrack.W-4-g.h.W)/2, g.h.Y + g.h.H/2})
 
 	// Scrolled partway off the top, the bar follows the clip's bottom.
-	tt.MoveTo(Point{100, 50})
 	outer.ScrollTo(0, 300)
 	tt.Frame()
 	g = tt.e.barGeometry(id, tt.e.absRect(id))
