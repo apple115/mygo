@@ -1121,6 +1121,10 @@ func (v *virtual[T, K]) layout(full bool) {
 	var end int
 	// lead is where Justify puts rows that do not fill the view.
 	lead := 0.0
+	// Cleared until the rows below place the end in view: a layout the
+	// backfill loop leaves by running out of iterations must not keep
+	// the end the last layout found.
+	v.atEnd = false
 	for range 4 {
 		if pinned {
 			lead = v.placeFromEnd(x0, t, bottomAt)
@@ -1191,7 +1195,14 @@ func (v *virtual[T, K]) layout(full bool) {
 				continue
 			}
 		}
-		v.atEnd = end == v.n && bottom <= H+0.01
+		// atEnd is showing the end itself: the last row's bottom at
+		// the view's bottom, or every row fitting in the view with
+		// none scrolled away. Reaching the last row from a view
+		// scrolled up from the end is not the end: following
+		// re-engaging there scrolls back to the end on the next
+		// layout, and a scroll up smaller than the empty part of
+		// the view would never leave the end.
+		v.atEnd = end == v.n && (bottom >= H-1 && bottom <= H+1 || bottom < H-0.01 && v.anchor == 0 && v.off <= 0)
 		break
 	}
 	// Above the anchor, beyond the top of the view.
