@@ -51,6 +51,12 @@ type touchText struct {
 	tapFocus nodeID
 	tapSel   platform.TextRange
 	tapMenu  bool
+	// dragSel and endSel extend the word a hold chose in a text that
+	// can be selected (not an input, whose handles a later finger
+	// drags): while the holding finger moves they drag the selection
+	// to it, word by word; endSel lets go as it lifts. Nil for none.
+	dragSel func(x, y float32)
+	endSel  func(x, y float32)
 }
 
 // touchSurfaceHost is the side of a host whose surface is a touch
@@ -269,6 +275,10 @@ func (f *fingers) showEditMenu() {
 	var x, y float64
 	if _, a, b, _, ok := f.handles(); ok {
 		x, y = (a.X+b.X)/2, a.Y
+	} else if sx, sy, ok := f.selectionTop(); ok {
+		// A text that can be selected has no handles: its menu goes
+		// over the top of its selection, wherever the finger took it.
+		x, y = float64(sx), float64(sy)
 	} else {
 		r := e.absRect(e.focused)
 		x, y = float64(r.X+r.W/2), float64(r.Y)
@@ -329,6 +339,81 @@ func (f *fingers) textTapped() {
 		e.schedule(caretHandleFor, func() { e.mark(e.root, dirtyPaint); e.wake() })
 	}
 	e.wake()
+}
+
+// armDragExtend lets the finger that held a text that can be selected
+// go on dragging its chosen word wider, as phones do: the selection's
+// far end follows the finger while it moves. An input needs none of
+// it, its handles take the next finger.
+func (f *fingers) armDragExtend() {
+	e := f.e
+	id := e.focused
+	if id == 0 || f.textClient() != nil {
+		return
+	}
+	if sc := e.scopeOfText(id); sc != nil {
+		// The synthetic press and release that chose the word ended
+		// the drag; the finger is still down, so it goes on.
+		sc.dragging = true
+		f.tx.dragSel = func(x, y float32) {
+			if e.n(sc.id).flags&flagRemoved == 0 {
+				sc.pointer(PointerEvent{Kind: PointerMove, Window: Point{x, y}})
+			}
+		}
+		f.tx.endSel = func(x, y float32) {
+			sc.pointer(PointerEvent{Kind: PointerRelease, Window: Point{x, y}})
+		}
+		return
+	}
+	tn, ok := e.ext[id].widgetOf().(*textNode)
+	if !ok || !tn.selectable || tn.scoped != nil || tn.press >= 0 {
+		return
+	}
+	// The release that chose the word cleared the unit; the finger is
+	// still down and drags by the word, as it chose.
+	tn.unit = 2
+	f.tx.dragSel = func(x, y float32) {
+		if e.n(tn.id).flags&flagRemoved != 0 {
+			return
+		}
+		r := e.absRect(tn.id)
+		tn.pointer(PointerEvent{Kind: PointerMove, X: x - r.X, Y: y - r.Y, Window: Point{x, y}})
+	}
+	f.tx.endSel = func(x, y float32) {
+		r := e.absRect(tn.id)
+		tn.pointer(PointerEvent{Kind: PointerRelease, X: x - r.X, Y: y - r.Y, Window: Point{x, y}})
+	}
+}
+
+// selectionTop returns the middle of the top of the selection of the
+// focused text that can be selected, in the window: where its edit
+// menu goes.
+func (f *fingers) selectionTop() (float32, float32, bool) {
+	e := f.e
+	id := e.focused
+	if id == 0 {
+		return 0, 0, false
+	}
+	if sc := e.scopeOfText(id); sc != nil {
+		a, b, selected := sc.bounds()
+		if !selected {
+			return 0, 0, false
+		}
+		ra, rb := sc.pointRect(a), sc.pointRect(b)
+		return (ra.X + rb.X) / 2, ra.Y, true
+	}
+	if tn, ok := e.ext[id].widgetOf().(*textNode); ok && tn.selectable && tn.scoped == nil {
+		a, b := tn.sel()
+		if a == b {
+			return 0, 0, false
+		}
+		lay, l, t := tn.layout()
+		r := e.absRect(tn.id)
+		xa, ya, _ := lay.Caret(a)
+		xb, _, _ := lay.Caret(b)
+		return r.X + l + (xa+xb)/2, r.Y + t + ya, true
+	}
+	return 0, 0, false
 }
 
 // wordChosen follows a long press choosing a word of the input id: its

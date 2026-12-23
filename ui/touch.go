@@ -448,6 +448,7 @@ func (f *fingers) pointer(ev *platform.SurfaceEvent) bool {
 			f.hideEditMenu()
 			return true
 		}
+		f.tx.dragSel, f.tx.endSel = nil, nil
 		f.textDown()
 		f.catchBounces()
 		if f.fl.on {
@@ -477,6 +478,14 @@ func (f *fingers) pointer(ev *platform.SurfaceEvent) bool {
 		}
 		if f.tx.held != handleNone {
 			f.dragHandle(x, y)
+			return true
+		}
+		if f.tx.dragSel != nil {
+			// The holding finger, still down, drags the word it chose
+			// wider: the edit menu goes while it drags, as it does for
+			// a handle, and shows again over the selection as it lifts.
+			f.hideEditMenu()
+			f.tx.dragSel(x, y)
 			return true
 		}
 		if t.lifted {
@@ -598,6 +607,14 @@ func (f *fingers) pointer(ev *platform.SurfaceEvent) bool {
 			return true
 		}
 		if was.swallow {
+			if f.tx.dragSel != nil {
+				end := f.tx.endSel
+				f.tx.dragSel, f.tx.endSel = nil, nil
+				if end != nil {
+					end(x, y)
+				}
+				f.showEditMenu()
+			}
 			return true
 		}
 		if was.edge {
@@ -732,6 +749,11 @@ func (f *fingers) cancel() {
 	was := f.t
 	f.t = touchPan{}
 	f.stopTimers()
+	if f.tx.endSel != nil {
+		end := f.tx.endSel
+		f.tx.dragSel, f.tx.endSel = nil, nil
+		end(was.lx, was.ly)
+	}
 	if was.edge && f.back != nil {
 		f.back.giveUp()
 	}
@@ -1637,6 +1659,7 @@ func (f *fingers) longPress() {
 		e.pointerUp(p, 0, false, e.mods)
 		if e.focused != 0 {
 			f.wordChosen(e.focused)
+			f.armDragExtend()
 		}
 	default:
 		// The context menu, as the secondary button does.

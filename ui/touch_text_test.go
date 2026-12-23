@@ -264,3 +264,50 @@ func TestTouchHoldSelectsWord(t *testing.T) {
 		tt.Close()
 	}
 }
+
+// TestTouchHoldDragExtendsSelection: a finger that held a text that can
+// be selected and goes on dragging drags the word it chose wider, word
+// by word, the edit menu going while it drags and showing over the
+// selection as it lifts; lifting without dragging still copies the word.
+func TestTouchHoldDragExtendsSelection(t *testing.T) {
+	withOverscroll(t, overscrollBounce)
+	for _, name := range []string{"text", "column"} {
+		tt := NewTester(func() {
+			ScrollView().Style(style.Width(style.Fill), style.Height(style.Fill), style.Align(style.Start)).Children(func() {
+				if name == "text" {
+					Text("alpha beta gamma delta").Selectable()
+				} else {
+					Column().Children(func() { Text("alpha beta gamma delta") }).Selectable()
+				}
+				Box().Style(style.Height(2000), style.NoShrink(true))
+			})
+		}, 390, 760)
+		tt.Frame()
+		r := box(t, tt, "alpha beta gamma delta")
+		at := Point{r.X + r.W*0.36, r.Y + r.H/2} // on "beta"
+		tt.FingerDown(at)
+		tt.Advance(600 * time.Millisecond)
+		tt.Frame()
+		// Drag on, still holding, to the end of the line, then lift.
+		to := Point{r.X + r.W - 5, at.Y}
+		for x := at.X; x <= to.X; x += 10 {
+			tt.FingerMove(Point{x, at.Y})
+		}
+		tt.FingerMove(to)
+		if menu, _ := tt.EditMenu(); menu != nil {
+			t.Errorf("%s: the edit menu shows while the finger drags: %q", name, menu)
+		}
+		tt.FingerUp(to)
+		tt.Frame()
+		if menu, _ := tt.EditMenu(); !slices.Contains(menu, "copy") {
+			t.Errorf("%s: the edit menu shows %q after the lift", name, menu)
+		}
+		if !tt.Command("copy") {
+			t.Fatalf("%s: copy unavailable after the drag", name)
+		}
+		if got := tt.Clipboard(); !strings.HasPrefix(got, "beta") || !strings.Contains(got, "gamma") || !strings.Contains(got, "delta") {
+			t.Errorf("%s: held on beta and dragged to the end, copied %q", name, got)
+		}
+		tt.Close()
+	}
+}

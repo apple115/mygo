@@ -390,6 +390,15 @@ func (sc *selScope) layout(id nodeID) (*text.Layout, float32, float32) {
 	return e.shape(id, max(r.W-l-rr, 0)), r.X + l, r.Y + t
 }
 
+// pointRect returns the place of textPoint pt in the window: the caret
+// of its rune in its text's layout. Its width is none, only its place
+// counts.
+func (sc *selScope) pointRect(pt textPoint) Rect {
+	lay, ox, oy := sc.layout(pt.id)
+	x, y, h := lay.Caret(pt.at)
+	return Rect{ox + x, oy + y, 0, h}
+}
+
 // hit returns the rune of text id closest to p, in the window, where the
 // text shows under its poses: above it its start, below it its end.
 func (sc *selScope) hit(id nodeID, p Point) textPoint {
