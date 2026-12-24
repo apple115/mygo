@@ -27,6 +27,15 @@ final class SurfaceWindow: HostWindow, UITextInput, UIPointerInteractionDelegate
     private var shows = 0
     private var serial = 0
 
+    // The view is first responder only for the edit menu, as it asks to
+    // be over a selection nothing edits: an empty view stands in for the
+    // keyboard then, or becoming first responder would show it over the
+    // selection (and menu) it covers.
+    private var menuOnly = false
+    private let noKeyboard = UIView(frame: .zero)
+
+    override var inputView: UIView? { menuOnly ? noKeyboard : nil }
+
     // The input's traits, which the keyboard reads as it shows.
     var keyboardType: UIKeyboardType = .default
     var returnKeyType: UIReturnKeyType = .default
@@ -441,7 +450,9 @@ final class SurfaceWindow: HostWindow, UITextInput, UIPointerInteractionDelegate
 
     func setTextInput(_ c: SetTextInputCall) {
         let wasEditing = editing
+        let wasMenuOnly = menuOnly
         editing = c.active
+        if editing { menuOnly = false }
         let another = c.serial != serial
         serial = c.serial
         hasDocument = c.document
@@ -459,6 +470,11 @@ final class SurfaceWindow: HostWindow, UITextInput, UIPointerInteractionDelegate
         } else if !editing && wasEditing && isFirstResponder {
             resignFirstResponder()
         } else if editing && (traitsChanged || another) {
+            reloadInputViews()
+        }
+        if wasMenuOnly && editing && isFirstResponder {
+            // The menu held the focus without a keyboard; editing takes
+            // it now, so the input view becomes the keyboard.
             reloadInputViews()
         }
         shows = c.show
@@ -738,13 +754,20 @@ final class SurfaceWindow: HostWindow, UITextInput, UIPointerInteractionDelegate
 
     func showMenu(_ c: ShowMenuCall) {
         menuActions = c.actions
+        menuOnly = !editing
         if !isFirstResponder { becomeFirstResponder() }
         let cfg = UIEditMenuConfiguration(identifier: nil, sourcePoint: CGPoint(x: c.x, y: c.y))
         cfg.preferredArrowDirection = .down
         editMenu.presentEditMenu(with: cfg)
     }
 
-    func hideMenu() { editMenu.dismissMenu() }
+    func hideMenu() {
+        editMenu.dismissMenu()
+        if menuOnly {
+            menuOnly = false
+            if isFirstResponder && !editing { resignFirstResponder() }
+        }
+    }
 
     override func canPerformAction(_ action: Selector, withSender sender: Any?) -> Bool {
         switch action {
