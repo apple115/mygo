@@ -108,6 +108,9 @@ func (rs *revealState) step(now time.Time, src string, streaming bool, r *Reveal
 	if rs.last.IsZero() || dt > 100*time.Millisecond {
 		dt = 16 * time.Millisecond
 	}
+	if dt < 0 {
+		dt = 0
+	}
 	rs.last = now
 	catchUp := r.CatchUp
 	if catchUp <= 0 {
@@ -134,6 +137,8 @@ func (rs *revealState) step(now time.Time, src string, streaming bool, r *Reveal
 
 // snap moves offset i of src forward to the end of the unit it is in.
 func snap(src string, i, target int, u RevealUnit) int {
+	target = max(0, min(target, len(src)))
+	i = max(0, min(i, target))
 	switch u {
 	case ByWord:
 		// Up to a space, or to an ideograph or a kana, each a word: past
