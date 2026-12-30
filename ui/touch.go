@@ -449,7 +449,7 @@ func (f *fingers) pointer(ev *platform.SurfaceEvent) bool {
 			return true
 		}
 		f.tx.dragSel, f.tx.endSel = nil, nil
-		f.textDown()
+		f.textDown(x, y)
 		f.catchBounces()
 		if f.fl.on {
 			// A finger stops content flinging, and taps nothing.

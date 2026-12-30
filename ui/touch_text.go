@@ -47,10 +47,12 @@ type touchText struct {
 	menu      bool
 	menuFocus nodeID
 	// tapFocus had the focus as the finger last went down, with the
-	// selection tapSel and the edit menu showing or not (tapMenu).
+	// selection tapSel and the edit menu showing or not (tapMenu):
+	// tapInSel says the finger landed inside that selection.
 	tapFocus nodeID
 	tapSel   platform.TextRange
 	tapMenu  bool
+	tapInSel bool
 	// dragSel and endSel extend the word a hold chose in a text that
 	// can be selected (not an input, whose handles a later finger
 	// drags): while the holding finger moves they drag the selection
@@ -302,12 +304,17 @@ func (f *fingers) hideEditMenu() {
 
 // textDown notes what has the focus as a finger lands, with its
 // selection, and takes the edit menu away, as a finger landing does.
-func (f *fingers) textDown() {
+func (f *fingers) textDown(x, y float32) {
 	t := &f.tx
-	t.tapFocus, t.tapMenu, t.tapSel = f.e.focused, t.menu, platform.TextRange{}
+	t.tapFocus, t.tapMenu, t.tapSel, t.tapInSel = f.e.focused, t.menu, platform.TextRange{}, false
 	if f.e.focused != 0 && f.e.n(f.e.focused).flags&flagTextInput != 0 {
 		if c := f.textClient(); c != nil {
 			t.tapSel = c.Selection().Range
+			if t.tapSel.Start != t.tapSel.End {
+				if i, found := c.IndexForPoint(float64(x), float64(y)); found {
+					t.tapInSel = i >= t.tapSel.Start && i < t.tapSel.End
+				}
+			}
 		}
 	}
 	f.hideEditMenu()
@@ -330,6 +337,18 @@ func (f *fingers) textTapped() {
 	t.id, t.gen = id, e.n(id).gen
 	t.caretAt = f.now()
 	sel := c.Selection().Range
+	if id == t.tapFocus && t.tapInSel && t.tapSel.Start != t.tapSel.End && sel != t.tapSel {
+		// The tap landed inside the selection it found, and its own
+		// press collapsed it to a caret: phones keep the selection a
+		// tap lands in and show its menu instead — the tap that brings
+		// the menu back after Select All took the menu that offered it
+		// away would otherwise leave nothing to copy.
+		if s, ok := c.(platform.TextSelectionSetter); ok {
+			s.SetTextSelection(t.tapSel)
+			sel = t.tapSel
+			f.showEditMenu()
+		}
+	}
 	if id == t.tapFocus && !t.tapMenu && sel == t.tapSel && sel.Start == sel.End {
 		f.showEditMenu()
 	}

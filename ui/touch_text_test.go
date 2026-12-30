@@ -359,3 +359,54 @@ func TestTouchHoldDragScrollsList(t *testing.T) {
 	}
 	tt.Close()
 }
+
+// TestTouchTapOnSelectionKeepsIt: a finger tapping the text its selection
+// already holds — as a finger does to bring the edit menu back after
+// Select All took the menu it came from away, which dismissed it —
+// shows that menu over the selection it keeps, so Copy is there to tap;
+// a tap outside the selection still collapses it to a caret there.
+func TestTouchTapOnSelectionKeepsIt(t *testing.T) {
+	withOverscroll(t, overscrollBounce)
+	tt, _ := textTester(t)
+	r := box(t, tt, "Note")
+	tap := func(p Point) {
+		tt.FingerDown(p)
+		tt.Advance(50 * time.Millisecond)
+		tt.FingerUp(p)
+		tt.Advance(16 * time.Millisecond)
+	}
+	// Focus the input at its end first, as a finger there does.
+	tap(Point{r.X + r.W - 10, r.Y + r.H/2})
+	// The middle of the text, by its bounds, clear of either handle.
+	c := tt.TextInputState().Client
+	b, _, ok := c.BoundsForRange(platform.TextRange{Start: 5, End: 6})
+	if !ok {
+		t.Fatal("no bounds for the text")
+	}
+	inside := Point{float32(b.X + b.W/2), float32(b.Y + b.H/2)}
+	// Select all, as the edit menu's Select All does.
+	if !tt.Command("selectAll") {
+		t.Fatal("selectAll unavailable")
+	}
+	if a, b := selected(tt); a != 0 || b != 11 {
+		t.Fatalf("selected all: %d to %d", a, b)
+	}
+	tap(inside)
+	if a, b := selected(tt); a != 0 || b != 11 {
+		t.Fatalf("a tap inside the selection: %d to %d, want it kept whole", a, b)
+	}
+	if menu, _ := tt.EditMenu(); !slices.Contains(menu, "copy") {
+		t.Fatalf("a tap inside the selection shows %q, want copy over it", menu)
+	}
+	tt.SetClipboard("")
+	if !tt.Command("copy") || tt.Clipboard() != "hello world" {
+		t.Fatalf("copy after the tap: %q", tt.Clipboard())
+	}
+	// A tap past the text collapses the selection to a caret there.
+	tt.Frame()
+	tap(Point{r.X + r.W - 10, r.Y + r.H/2})
+	if a, b := selected(tt); a != 11 || b != 11 {
+		t.Errorf("a tap past the selection: %d to %d, want a caret at its end", a, b)
+	}
+	tt.Close()
+}
