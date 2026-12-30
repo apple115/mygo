@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -310,4 +311,51 @@ func TestTouchHoldDragExtendsSelection(t *testing.T) {
 		}
 		tt.Close()
 	}
+}
+
+// TestTouchHoldDragScrollsList: a finger that held a word in a tall row
+// of a virtual list and goes on dragging past the bottom scrolls the
+// list, the selection following the text coming in, so a passage longer
+// than the screen can be picked.
+func TestTouchHoldDragScrollsList(t *testing.T) {
+	withOverscroll(t, overscrollBounce)
+	var rows []string
+	for r := 0; r < 4; r++ {
+		var b strings.Builder
+		for i := 0; i < 40; i++ {
+			fmt.Fprintf(&b, "Row %d line %02d of the message.\n", r, i)
+		}
+		rows = append(rows, strings.TrimSuffix(b.String(), "\n"))
+	}
+	var l *ListElement[string, string]
+	tt := NewTester(func() {
+		l = List(rows, func(s string) string { return s }, func(s string, r ListRow) {
+			Text(s)
+		}).Style(style.Width(style.Fill), style.Height(style.Fill))
+		l.Selectable()
+	}, 300, 200)
+	tt.Frame()
+	at := textAt(t, tt, rows[0], 2)
+	tt.FingerDown(at)
+	tt.Advance(600 * time.Millisecond)
+	tt.Frame()
+	// Drag on, still holding, to the bottom edge and stay there: the
+	// list scrolls under the finger, a step a frame.
+	bottom := Point{at.X, 195}
+	tt.FingerMove(bottom)
+	for range 40 {
+		tt.Advance(16 * time.Millisecond)
+	}
+	if off, _, _ := l.v.bar(); off <= 0 {
+		t.Fatalf("held at the bottom of a list, it did not scroll: %v", off)
+	}
+	tt.FingerUp(bottom)
+	tt.Frame()
+	if !tt.Command("copy") {
+		t.Fatal("copy unavailable after the drag")
+	}
+	if got := tt.Clipboard(); !strings.Contains(got, "line 20") {
+		t.Errorf("held on the first line and dragged past the bottom, copied %q", got)
+	}
+	tt.Close()
 }

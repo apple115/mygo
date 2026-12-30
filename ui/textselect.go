@@ -526,25 +526,49 @@ func (s *edgeScroll) drag(e *engine, from nodeID, at Point, on func() bool, foll
 		return
 	}
 	for id := from; id != 0; id = e.n(id).parent {
-		sx, sy := e.style(id).scrolls()
-		if !sx && !sy {
-			continue
-		}
+		x := e.x(id)
 		b, p := e.absRect(id), e.unpose(id, at)
 		var dx, dy float32
-		if sx {
-			dx = dragScrollSpeed(p.X-b.X, b.W)
+		if x.virt != nil {
+			// A virtual list scrolls by its own state, not the
+			// scroll offsets edgeStep's plain path moves: as
+			// engine.edgeScroll finds it, at its bar's ends.
+			if x.onScroll == nil {
+				continue
+			}
+			off, content, view := x.virt.bar()
+			if dy = dragScrollSpeed(p.Y-b.Y, b.H); dy < 0 && off <= 0 || dy > 0 && off+view >= content-0.5 {
+				dy = 0
+			}
+			if sb, ok := x.virt.(sideBar); ok {
+				if off, content, view := sb.barX(); content > view {
+					if dx = dragScrollSpeed(p.X-b.X, b.W); dx < 0 && off <= 0 || dx > 0 && off+view >= content-0.5 {
+						dx = 0
+					}
+				}
+			}
+		} else {
+			sx, sy := e.style(id).scrolls()
+			if !sx && !sy {
+				continue
+			}
+			n := e.n(id)
+			if sy && x.contentH > n.h {
+				if dy = dragScrollSpeed(p.Y-b.Y, b.H); dy < 0 && x.scrollY <= 0 || dy > 0 && x.scrollY >= x.contentH-n.h {
+					dy = 0
+				}
+			}
+			if sx && x.contentW > n.w {
+				if dx = dragScrollSpeed(p.X-b.X, b.W); dx < 0 && x.scrollX <= 0 || dx > 0 && x.scrollX >= x.contentW-n.w {
+					dx = 0
+				}
+			}
 		}
-		if sy {
-			dy = dragScrollSpeed(p.Y-b.Y, b.H)
+		if dx == 0 && dy == 0 {
+			continue
 		}
-		x := e.x(id)
-		ox, oy := x.scrollX, x.scrollY
-		if dx != 0 || dy != 0 {
-			e.scrollBy(id, dx, dy)
-		}
-		if x.scrollX == ox && x.scrollY == oy {
-			return
+		if !e.edgeStep(id, dx, dy) {
+			continue
 		}
 		follow(s.at)
 		s.timer = e.schedule(16*time.Millisecond, func() {
